@@ -1,0 +1,82 @@
+---
+- name: Create PostgreSQL Database
+  hosts: all
+  become: yes
+  gather_facts: yes
+  vars:
+    db_name: "{{ database_name | default('myapp_db') }}"
+    db_user: "{{ database_user | default('myapp_user') }}"
+    db_password: "{{ database_password | default('myapp_password') }}"
+    postgres_admin_password: "{{ postgres_password | default('defaultpassword') }}"
+  
+  tasks:
+    - name: Find PostgreSQL version directory
+      find:
+        paths: /etc/postgresql
+        file_type: directory
+        depth: 1
+      register: postgres_version_dirs
+      
+    - name: Set PostgreSQL version fact
+      set_fact:
+        postgres_version: "{{ postgres_version_dirs.files[0].path | basename }}"
+      when: postgres_version_dirs.files | length > 0
+      
+    - name: Check if PostgreSQL is running
+      systemd:
+        name: postgresql
+        state: started
+        
+    - name: Create database
+      shell: |
+        PGPASSWORD='{{ postgres_admin_password }}' sudo -u postgres psql -c "CREATE DATABASE {{ db_name }};"
+      register: create_db_result
+      failed_when: 
+        - create_db_result.rc != 0
+        - "'already exists' not in create_db_result.stderr"
+      async: 30
+      poll: 2
+      
+    - name: Create database user
+      shell: |
+        PGPASSWORD='{{ postgres_admin_password }}' sudo -u postgres psql -c "CREATE USER {{ db_user }} WITH PASSWORD '{{ db_password }}';"
+      register: create_user_result
+      failed_when:
+        - create_user_result.rc != 0
+        - "'already exists' not in create_user_result.stderr"
+      no_log: true
+      async: 30
+      poll: 2
+      
+    - name: Grant all privileges on database to user
+      shell: |
+        PGPASSWORD='{{ postgres_admin_password }}' sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE {{ db_name }} TO {{ db_user }};"
+      no_log: true
+        
+    - name: Grant all privileges on schema public to user
+      shell: |
+        PGPASSWORD='{{ postgres_admin_password }}' sudo -u postgres psql -d {{ db_name }} -c "GRANT ALL ON SCHEMA public TO {{ db_user }};"
+      no_log: true
+        
+    - name: Grant create privileges on database to user
+      shell: |
+        PGPASSWORD='{{ postgres_admin_password }}' sudo -u postgres psql -c "ALTER USER {{ db_user }} CREATEDB;"
+      no_log: true
+        
+    - name: Display database information
+      debug:
+        msg: |
+          Database created successfully!
+          Database Name: {{ db_name }}
+          Database User: {{ db_user }}
+          Connection String: postgresql://{{ db_user }}:{{ db_password }}@localhost:5432/{{ db_name }}
+          
+    - name: Test database connection
+      shell: |
+        PGPASSWORD='{{ postgres_admin_password }}' sudo -u postgres psql -d {{ db_name }} -c "SELECT version();"
+      register: db_test
+      no_log: true
+      
+    - name: Show database test result
+      debug:
+        msg: "Database connection test successful: {{ db_test.stdout_lines[2] if db_test.stdout_lines | length > 2 else 'Connected' }}"

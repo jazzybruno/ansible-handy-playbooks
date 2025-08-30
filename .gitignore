@@ -1,0 +1,51 @@
+# Claude Code files
+.claude/
+CLAUDE.md
+
+# IDE files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Ansible files
+*.retry
+.vault_pass
+
+# Logs
+*.log
+
+# Temporary files
+tmp/
+temp/
+
+# Backup files
+*.bak
+*.backup
+
+# SSH keys (if accidentally placed in repo)
+*.pem
+*.key
+id_rsa*
+
+# Environment files
+.env
+.env.local
+
+# Python cache (if using custom modules)
+__pycache__/
+*.pyc
+*.pyo
+
+# Vagrant
+.vagrant/
+
+# Terraform (if mixed infrastructure)
+*.tfstate
+*.tfstate.backup
+.terraform/

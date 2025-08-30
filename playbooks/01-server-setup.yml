@@ -1,0 +1,75 @@
+---
+- name: Initial Server Setup - Update packages and install essentials
+  hosts: all
+  become: yes
+  gather_facts: yes
+  
+  tasks:
+    - name: Fix repository sources to stable LTS
+      copy:
+        content: |
+          deb http://archive.ubuntu.com/ubuntu/ noble main restricted
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates main restricted
+          deb http://archive.ubuntu.com/ubuntu/ noble universe
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates universe
+          deb http://archive.ubuntu.com/ubuntu/ noble multiverse
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates multiverse
+          deb http://security.ubuntu.com/ubuntu/ noble-security main restricted
+          deb http://security.ubuntu.com/ubuntu/ noble-security universe
+          deb http://security.ubuntu.com/ubuntu/ noble-security multiverse
+        dest: /etc/apt/sources.list
+        backup: yes
+        
+    - name: Update apt cache (ignore errors)
+      apt:
+        update_cache: yes
+        cache_valid_time: 0
+      ignore_errors: yes
+      
+    - name: Upgrade all packages
+      apt:
+        upgrade: dist
+        autoremove: yes
+        autoclean: yes
+      
+    - name: Install essential packages
+      apt:
+        name:
+          - curl
+          - wget
+          - vim
+          - htop
+          - unzip
+          - software-properties-common
+          - apt-transport-https
+          - ca-certificates
+          - gnupg
+          - lsb-release
+          - ufw
+          - fail2ban
+        state: present
+        force_apt_get: yes
+        
+    - name: Configure UFW defaults
+      ufw:
+        direction: "{{ item.direction }}"
+        policy: "{{ item.policy }}"
+      loop:
+        - { direction: 'incoming', policy: 'deny' }
+        - { direction: 'outgoing', policy: 'allow' }
+        
+    - name: Allow SSH through UFW
+      ufw:
+        rule: allow
+        port: '22'
+        proto: tcp
+        
+    - name: Enable UFW
+      ufw:
+        state: enabled
+        
+    - name: Start and enable fail2ban
+      systemd:
+        name: fail2ban
+        state: started
+        enabled: yes

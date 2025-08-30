@@ -1,0 +1,119 @@
+---
+- name: Install Certbot and Configure SSL
+  hosts: all
+  become: yes
+  gather_facts: yes
+  vars:
+    domain_name: "{{ ssl_domain | default('example.com') }}"
+    email: "{{ ssl_email | default('admin@example.com') }}"
+  
+  tasks:
+    - name: Fix repository sources to stable LTS
+      copy:
+        content: |
+          deb http://archive.ubuntu.com/ubuntu/ noble main restricted
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates main restricted
+          deb http://archive.ubuntu.com/ubuntu/ noble universe
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates universe
+          deb http://archive.ubuntu.com/ubuntu/ noble multiverse
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates multiverse
+          deb http://security.ubuntu.com/ubuntu/ noble-security main restricted
+          deb http://security.ubuntu.com/ubuntu/ noble-security universe
+          deb http://security.ubuntu.com/ubuntu/ noble-security multiverse
+        dest: /etc/apt/sources.list
+        backup: yes
+        
+    - name: Update apt cache (ignore errors)
+      apt:
+        update_cache: yes
+        cache_valid_time: 0
+      ignore_errors: yes
+        
+    - name: Install snapd
+      apt:
+        name: snapd
+        state: present
+        force_apt_get: yes
+        
+    - name: Install certbot via snap
+      snap:
+        name: certbot
+        classic: yes
+        
+    - name: Create symlink for certbot
+      file:
+        src: /snap/bin/certbot
+        dest: /usr/bin/certbot
+        state: link
+        
+    - name: Check if SSL certificate already exists
+      stat:
+        path: "/etc/letsencrypt/live/{{ domain_name }}/fullchain.pem"
+      register: ssl_cert_check
+      
+    - name: Create temporary nginx site for domain verification
+      template:
+        src: ../templates/temp-site.conf.j2
+        dest: "/etc/nginx/sites-available/{{ domain_name }}"
+      when: not ssl_cert_check.stat.exists
+      
+    - name: Enable temporary nginx site
+      file:
+        src: "/etc/nginx/sites-available/{{ domain_name }}"
+        dest: "/etc/nginx/sites-enabled/{{ domain_name }}"
+        state: link
+      when: not ssl_cert_check.stat.exists
+      notify: reload nginx
+      
+    - name: Test nginx configuration
+      command: nginx -t
+      when: not ssl_cert_check.stat.exists
+      
+    - name: Reload nginx for temporary site
+      systemd:
+        name: nginx
+        state: reloaded
+      when: not ssl_cert_check.stat.exists
+      
+    - name: Obtain SSL certificate with certbot
+      command: >
+        certbot --nginx 
+        --non-interactive 
+        --agree-tos 
+        --email {{ email }}
+        --domains {{ domain_name }}
+        --redirect
+      when: not ssl_cert_check.stat.exists
+      
+    - name: Create SSL-enabled nginx site configuration
+      template:
+        src: ../templates/ssl-site.conf.j2
+        dest: "/etc/nginx/sites-available/{{ domain_name }}-ssl"
+      notify: reload nginx
+      
+    - name: Enable SSL nginx site
+      file:
+        src: "/etc/nginx/sites-available/{{ domain_name }}-ssl"
+        dest: "/etc/nginx/sites-enabled/{{ domain_name }}-ssl"
+        state: link
+      notify: reload nginx
+      
+    - name: Remove temporary site if it exists
+      file:
+        path: "/etc/nginx/sites-enabled/{{ domain_name }}"
+        state: absent
+      when: ssl_cert_check.stat.exists
+      notify: reload nginx
+      
+    - name: Set up automatic certificate renewal
+      cron:
+        name: "Certbot renewal"
+        minute: "0"
+        hour: "12"
+        job: "/usr/bin/certbot renew --quiet && systemctl reload nginx"
+        
+  handlers:
+    - name: reload nginx
+      systemd:
+        name: nginx
+        state: reloaded

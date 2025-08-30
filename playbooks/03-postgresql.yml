@@ -1,0 +1,101 @@
+---
+- name: Install and Configure PostgreSQL
+  hosts: all
+  become: yes
+  gather_facts: yes
+  vars:
+    postgres_admin_password: "{{ postgres_password | default('defaultpassword') }}"
+    docker_internal_network: "172.17.0.0/16"
+  
+  tasks:
+    - name: Fix repository sources to stable LTS
+      copy:
+        content: |
+          deb http://archive.ubuntu.com/ubuntu/ noble main restricted
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates main restricted
+          deb http://archive.ubuntu.com/ubuntu/ noble universe
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates universe
+          deb http://archive.ubuntu.com/ubuntu/ noble multiverse
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates multiverse
+          deb http://security.ubuntu.com/ubuntu/ noble-security main restricted
+          deb http://security.ubuntu.com/ubuntu/ noble-security universe
+          deb http://security.ubuntu.com/ubuntu/ noble-security multiverse
+        dest: /etc/apt/sources.list
+        backup: yes
+        
+    - name: Update apt cache (ignore errors)
+      apt:
+        update_cache: yes
+        cache_valid_time: 0
+      ignore_errors: yes
+        
+    - name: Install PostgreSQL and related packages
+      apt:
+        name:
+          - postgresql
+          - postgresql-contrib
+          - python3-psycopg2
+        state: present
+        force_apt_get: yes
+        
+    - name: Start and enable PostgreSQL
+      systemd:
+        name: postgresql
+        state: started
+        enabled: yes
+        
+    - name: Set PostgreSQL admin (postgres) password
+      shell: |
+        sudo -u postgres psql -c "ALTER USER postgres PASSWORD '{{ postgres_admin_password }}';"
+      no_log: true
+        
+    - name: Find PostgreSQL version directory
+      find:
+        paths: /etc/postgresql
+        file_type: directory
+        depth: 1
+      register: postgres_version_dirs
+      
+    - name: Set PostgreSQL version fact
+      set_fact:
+        postgres_version: "{{ postgres_version_dirs.files[0].path | basename }}"
+      when: postgres_version_dirs.files | length > 0
+      
+    - name: Configure PostgreSQL to listen on all addresses
+      lineinfile:
+        path: "/etc/postgresql/{{ postgres_version }}/main/postgresql.conf"
+        regexp: "^#?listen_addresses"
+        line: "listen_addresses = '*'"
+        backup: yes
+      notify: restart postgresql
+      
+    - name: Configure pg_hba.conf for MD5 authentication on Docker network
+      blockinfile:
+        path: "/etc/postgresql/{{ postgres_version }}/main/pg_hba.conf"
+        marker: "# {mark} ANSIBLE MANAGED BLOCK - Docker network"
+        block: |
+          # Allow Docker internal network with MD5 authentication
+          host    all             all             {{ docker_internal_network }}         md5
+        backup: yes
+      notify: restart postgresql
+      
+    - name: Configure pg_hba.conf for local connections
+      lineinfile:
+        path: "/etc/postgresql/{{ postgres_version }}/main/pg_hba.conf"
+        regexp: "^local\\s+all\\s+postgres\\s+"
+        line: "local   all             postgres                                md5"
+        backup: yes
+      notify: restart postgresql
+      
+    - name: Allow PostgreSQL through UFW (optional - uncomment if needed)
+      ufw:
+        rule: allow
+        port: '5432'
+        proto: tcp
+      when: false  # Set to true if you need external access to PostgreSQL
+      
+  handlers:
+    - name: restart postgresql
+      systemd:
+        name: postgresql
+        state: restarted

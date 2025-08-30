@@ -1,0 +1,70 @@
+---
+- name: Install and Configure Nginx
+  hosts: all
+  become: yes
+  gather_facts: yes
+  
+  tasks:
+    - name: Fix repository sources to stable LTS
+      copy:
+        content: |
+          deb http://archive.ubuntu.com/ubuntu/ noble main restricted
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates main restricted
+          deb http://archive.ubuntu.com/ubuntu/ noble universe
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates universe
+          deb http://archive.ubuntu.com/ubuntu/ noble multiverse
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates multiverse
+          deb http://security.ubuntu.com/ubuntu/ noble-security main restricted
+          deb http://security.ubuntu.com/ubuntu/ noble-security universe
+          deb http://security.ubuntu.com/ubuntu/ noble-security multiverse
+        dest: /etc/apt/sources.list
+        backup: yes
+        
+    - name: Update apt cache (ignore errors)
+      apt:
+        update_cache: yes
+        cache_valid_time: 0
+      ignore_errors: yes
+        
+    - name: Install nginx
+      apt:
+        name: nginx
+        state: present
+        force_apt_get: yes
+        
+    - name: Start and enable nginx
+      systemd:
+        name: nginx
+        state: started
+        enabled: yes
+        
+    - name: Allow HTTP through UFW
+      ufw:
+        rule: allow
+        port: '80'
+        proto: tcp
+        
+    - name: Allow HTTPS through UFW
+      ufw:
+        rule: allow
+        port: '443'
+        proto: tcp
+        
+    - name: Remove default nginx site
+      file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: restart nginx
+      
+    - name: Create basic nginx configuration
+      template:
+        src: ../templates/nginx.conf.j2
+        dest: /etc/nginx/nginx.conf
+        backup: yes
+      notify: restart nginx
+      
+  handlers:
+    - name: restart nginx
+      systemd:
+        name: nginx
+        state: restarted

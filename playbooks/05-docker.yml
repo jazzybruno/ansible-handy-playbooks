@@ -1,0 +1,120 @@
+---
+- name: Install Docker and Docker Compose
+  hosts: all
+  become: yes
+  gather_facts: yes
+  
+  tasks:
+    - name: Fix repository sources to stable LTS
+      copy:
+        content: |
+          deb http://archive.ubuntu.com/ubuntu/ noble main restricted
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates main restricted
+          deb http://archive.ubuntu.com/ubuntu/ noble universe
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates universe
+          deb http://archive.ubuntu.com/ubuntu/ noble multiverse
+          deb http://archive.ubuntu.com/ubuntu/ noble-updates multiverse
+          deb http://security.ubuntu.com/ubuntu/ noble-security main restricted
+          deb http://security.ubuntu.com/ubuntu/ noble-security universe
+          deb http://security.ubuntu.com/ubuntu/ noble-security multiverse
+        dest: /etc/apt/sources.list
+        backup: yes
+        
+    - name: Update apt cache (ignore errors)
+      apt:
+        update_cache: yes
+        cache_valid_time: 0
+      ignore_errors: yes
+        
+    - name: Install packages to allow apt to use a repository over HTTPS
+      apt:
+        name:
+          - apt-transport-https
+          - ca-certificates
+          - curl
+          - gnupg
+          - lsb-release
+        state: present
+        force_apt_get: yes
+        
+    - name: Create keyrings directory
+      file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: '0755'
+        
+    - name: Add Docker's official GPG key
+      get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: '0644'
+        
+    - name: Add Docker repository
+      apt_repository:
+        repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable"
+        state: present
+        filename: docker
+        
+    - name: Update apt package index after adding Docker repo
+      apt:
+        update_cache: yes
+      ignore_errors: yes
+        
+    - name: Install Docker CE
+      apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+        state: present
+        force_apt_get: yes
+        
+    - name: Start and enable Docker service
+      systemd:
+        name: docker
+        state: started
+        enabled: yes
+        
+    - name: Add current user to docker group
+      user:
+        name: "{{ ansible_user }}"
+        groups: docker
+        append: yes
+        
+    - name: Reset ssh connection to allow user changes to affect ansible
+      meta: reset_connection
+      
+    - name: Set docker socket permissions
+      file:
+        path: /var/run/docker.sock
+        mode: '0666'
+        owner: root
+        group: docker
+        
+    - name: Install Docker Compose
+      get_url:
+        url: "https://github.com/docker/compose/releases/download/v2.21.0/docker-compose-linux-x86_64"
+        dest: /usr/local/bin/docker-compose
+        mode: '0755'
+        
+    - name: Create symlink for docker-compose
+      file:
+        src: /usr/local/bin/docker-compose
+        dest: /usr/bin/docker-compose
+        state: link
+        
+    - name: Verify Docker installation
+      command: docker --version
+      register: docker_version
+      
+    - name: Verify Docker Compose installation
+      command: docker-compose --version
+      register: compose_version
+      
+    - name: Display Docker version
+      debug:
+        msg: "{{ docker_version.stdout }}"
+        
+    - name: Display Docker Compose version
+      debug:
+        msg: "{{ compose_version.stdout }}"
